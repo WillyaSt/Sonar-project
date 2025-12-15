@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <title>XENO COMMAND v2</title>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
+    <style>
+        /* --- ESTÉTICA EXTRATERRESTRE --- */
+        :root {
+            --c-bg: #030508;
+            --c-main: #00f2ff; /* Ciano */
+            --c-acc: #8000ff;  /* Roxo */
+            --c-alert: #ff0055; /* Rosa Avermelhado */
+            --glass: rgba(0, 242, 255, 0.05);
+            --border: 1px solid rgba(0, 242, 255, 0.3);
+        }
+
+        body {
+            background-color: var(--c-bg);
+            background-image: 
+                radial-gradient(circle at 50% 50%, #0d1a2b 0%, var(--c-bg) 80%),
+                linear-gradient(0deg, transparent 24%, rgba(0, 242, 255, .03) 25%, rgba(0, 242, 255, .03) 26%, transparent 27%, transparent 74%, rgba(0, 242, 255, .03) 75%, rgba(0, 242, 255, .03) 76%, transparent 77%, transparent),
+                linear-gradient(90deg, transparent 24%, rgba(0, 242, 255, .03) 25%, rgba(0, 242, 255, .03) 26%, transparent 27%, transparent 74%, rgba(0, 242, 255, .03) 75%, rgba(0, 242, 255, .03) 76%, transparent 77%, transparent);
+            background-size: 100% 100%, 50px 50px, 50px 50px;
+            color: var(--c-main);
+            font-family: 'Orbitron', sans-serif;
+            margin: 0; height: 100vh; overflow: hidden;
+            display: grid;
+            grid-template-rows: 60px 1fr 80px;
+        }
+
+        /* --- HEADER --- */
+        header {
+            display: flex; justify-content: space-between; align-items: center;
+            padding: 0 40px; border-bottom: var(--border);
+            background: rgba(0,0,0,0.5); backdrop-filter: blur(5px);
+        }
+        h1 { font-size: 24px; text-shadow: 0 0 10px var(--c-main); letter-spacing: 2px; }
+        .sys-status { font-family: 'Share Tech Mono', monospace; color: var(--c-acc); }
+
+        /* --- ÁREA PRINCIPAL --- */
+        main {
+            display: grid;
+            grid-template-columns: 250px 1fr 250px;
+            position: relative;
+        }
+
+        /* Paineis Laterais */
+        .panel {
+            padding: 20px; display: flex; flex-direction: column; gap: 20px;
+            border-right: var(--border);
+            background: linear-gradient(90deg, rgba(0,0,0,0.4) 0%, transparent 100%);
+        }
+        .panel-right { border-right: none; border-left: var(--border); background: linear-gradient(-90deg, rgba(0,0,0,0.4) 0%, transparent 100%); }
+
+        .data-box {
+            background: var(--glass); border: var(--border);
+            padding: 15px; position: relative;
+        }
+        .data-box::before { content:''; position: absolute; top:-1px; left:-1px; width: 10px; height: 10px; border-top: 2px solid var(--c-main); border-left: 2px solid var(--c-main); }
+        
+        .label { font-size: 10px; color: var(--c-acc); letter-spacing: 2px; margin-bottom: 5px; display: block; }
+        .big-val { font-size: 32px; font-weight: 900; }
+
+        /* --- BOTÕES DE CONTROLE (O que você pediu!) --- */
+        .control-btn {
+            background: transparent; border: 1px solid var(--c-main);
+            color: var(--c-main); padding: 15px; cursor: pointer;
+            font-family: 'Orbitron', sans-serif; font-weight: bold;
+            transition: 0.3s; text-transform: uppercase;
+            box-shadow: 0 0 10px rgba(0, 242, 255, 0.1);
+            position: relative; overflow: hidden;
+        }
+        .control-btn:hover { background: rgba(0, 242, 255, 0.2); box-shadow: 0 0 20px var(--c-main); }
+        .control-btn.active { background: var(--c-main); color: #000; box-shadow: 0 0 30px var(--c-main); }
+        
+        .btn-alert { border-color: var(--c-alert); color: var(--c-alert); }
+        .btn-alert:hover { background: rgba(255, 0, 85, 0.2); box-shadow: 0 0 20px var(--c-alert); }
+        .btn-alert.off { background: rgba(50,0,0,0.5); color: #555; border-color: #555; box-shadow: none; }
+
+        /* --- ÁREA CENTRAL (RADAR) --- */
+        .radar-container {
+            position: relative; display: flex; justify-content: center; align-items: flex-end;
+            overflow: hidden; padding-bottom: 20px;
+        }
+        canvas {
+            mask-image: radial-gradient(circle at center bottom, black 0%, black 60%, transparent 80%);
+        }
+        
+        /* Anel Decorativo Giratório */
+        .deco-ring {
+            position: absolute; bottom: -200px; width: 800px; height: 800px;
+            border: 1px dashed rgba(128, 0, 255, 0.3); border-radius: 50%;
+            animation: spin 60s infinite linear; pointer-events: none;
+            z-index: -1;
+        }
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+
+        /* Log Terminal */
+        .terminal {
+            font-family: 'Share Tech Mono', monospace; font-size: 12px;
+            height: 100px; overflow-y: hidden; opacity: 0.7;
+            color: var(--c-acc);
+        }
+        .term-line::before { content: '> '; color: var(--c-main); }
+
+    </style>
+</head>
+<body>
+
+    <header>
+        <h1>SONAR 4 IRMÕES<span style="font-size:12px; opacity:0.6"> COMMAND v2</span></h1>
+        <div class="sys-status" id="connectionStatus">NET: CONNECTING...</div>
+    </header>
+
+    <main>
+        <div class="panel">
+            <div class="data-box">
+                <span class="label">TARGET DISTANCE</span>
+                <span class="big-val" id="valDist">--</span> <span style="font-size:12px">CM</span>
+            </div>
+            <div class="data-box">
+                <span class="label">SECTOR ANGLE</span>
+                <span class="big-val" id="valAng">--</span><span style="font-size:12px">DEG</span>
+            </div>
+            
+            <div class="terminal" id="logTerminal">
+                <div class="term-line">System initializing...</div>
+                <div class="term-line">Waiting for uplink...</div>
+            </div>
+        </div>
+
+        <div class="radar-container">
+            <div class="deco-ring"></div>
+            <div class="deco-ring" style="width: 600px; height: 600px; animation-direction: reverse; border-style: dotted; border-color: var(--c-main);"></div>
+            <canvas id="radarCanvas" width="900" height="450"></canvas>
+        </div>
+
+        <div class="panel panel-right">
+            <div class="data-box" style="border-color: var(--c-alert);">
+                <span class="label">SYSTEM CONTROL</span>
+                <p style="font-size: 10px; margin-bottom: 15px;">Acesso autorizado Nível 5</p>
+                
+                <button class="control-btn btn-alert active" id="btnPower" onclick="togglePower()">
+                    SYSTEM POWER
+                </button>
+            </div>
+
+            <div class="data-box">
+                <span class="label">AUDIO PROTOCOL</span>
+                <p style="font-size: 10px; margin-bottom: 15px;">Modo Furtivo / Sonar</p>
+                
+                <button class="control-btn" id="btnAudio" onclick="toggleAudio()">
+                    STEALTH MODE
+                </button>
+            </div>
+
+            <div class="data-box">
+                <span class="label">STATUS</span>
+                <span class="big-val" style="font-size: 20px" id="sysMode">ONLINE</span>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // CONFIGURAÇÕES MQTT
+        const mqtt_server = "broker.hivemq.com";
+        const mqtt_port = 8000;
+        const topic_sub = "senai/projeto/radar/dados";
+        const topic_pub = "senai/projeto/radar/comando";
+
+        // Variáveis do Sistema
+        let isPowerOn = true;
+        let isStealth = false;
+        
+        // Setup Canvas
+        const canvas = document.getElementById('radarCanvas');
+        const ctx = canvas.getContext('2d');
+        const centerX = canvas.width / 2;
+        const centerY = canvas.height;
+        let objects = [];
+        let currentAngle = 90;
+
+        // --- MQTT ---
+        const client = new Paho.MQTT.Client(mqtt_server, mqtt_port, "cmd_center_" + parseInt(Math.random()*1000));
+
+        client.onConnectionLost = (obj) => {
+            document.getElementById("connectionStatus").innerText = "NET: OFFLINE";
+            document.getElementById("connectionStatus").style.color = "red";
+            log("Connection Lost!");
+        };
+
+        client.onMessageArrived = (msg) => {
+            try {
+                const data = JSON.parse(msg.payloadString);
+                updateInterface(data);
+            } catch(e) {}
+        };
+
+        client.connect({
+            onSuccess: () => {
+                document.getElementById("connectionStatus").innerText = "NET: SECURE LINK";
+                client.subscribe(topic_sub);
+                log("Uplink Established.");
+            }
+        });
+
+        // --- FUNÇÕES DE CONTROLE (ENVIO PARA ARDUINO) ---
+        function togglePower() {
+            // Publica comando MQTT
+            let message = new Paho.MQTT.Message("POWER_TOGGLE");
+            message.destinationName = topic_pub;
+            client.send(message);
+            log("Sending: POWER TOGGLE sequence...");
+        }
+
+        function toggleAudio() {
+            let message = new Paho.MQTT.Message("AUDIO_TOGGLE");
+            message.destinationName = topic_pub;
+            client.send(message);
+            log("Sending: AUDIO CONFIG sequence...");
+            
+            // Feedback Visual imediato (O Arduino confirmará depois, mas damos feedback visual)
+            isStealth = !isStealth;
+            document.getElementById("btnAudio").classList.toggle("active");
+        }
+
+        // --- ATUALIZAÇÃO VISUAL ---
+        function updateInterface(data) {
+            // Atualiza Dados
+            document.getElementById("valAng").innerText = data.ang.toString().padStart(3, '0');
+            document.getElementById("valDist").innerText = data.dist;
+            
+            // Sincroniza estado do botão Power com o que vem do Arduino
+            isPowerOn = (data.on == 1);
+            const btnP = document.getElementById("btnPower");
+            if(isPowerOn) {
+                btnP.classList.add("active");
+                btnP.classList.remove("off");
+                btnP.innerText = "SYSTEM POWER: ON";
+                document.getElementById("sysMode").innerText = data.mode;
+            } else {
+                btnP.classList.remove("active");
+                btnP.classList.add("off");
+                btnP.innerText = "SYSTEM POWER: OFF";
+                document.getElementById("sysMode").innerText = "STANDBY";
+                document.getElementById("sysMode").style.color = "#555";
+            }
+
+            // Atualiza Radar
+            currentAngle = data.ang;
+            if(data.dist > 0 && data.dist < 50 && isPowerOn) {
+                objects.push({ a: data.ang, d: data.dist, op: 1.0 });
+            }
+        }
+
+        // --- LOOP DE DESENHO ---
+        function draw() {
+            // Fundo semi-transparente para rastro
+            ctx.fillStyle = "rgba(3, 5, 8, 0.1)";
+            ctx.fillRect(0,0, canvas.width, canvas.height);
+
+            if(!isPowerOn) { 
+                requestAnimationFrame(draw); 
+                return; 
+            }
+
+            // Grades Complexas
+            ctx.strokeStyle = "rgba(0, 242, 255, 0.1)";
+            ctx.lineWidth = 1;
+            for(let i=1; i<=4; i++) {
+                ctx.beginPath();
+                ctx.arc(centerX, centerY, i*100, Math.PI, 0);
+                // Adiciona "dentes" nos círculos para parecer engrenagem
+                if(i==3) ctx.setLineDash([10, 15]); else ctx.setLineDash([]);
+                ctx.stroke();
+            }
+            ctx.setLineDash([]); // Reset
+
+            // Scanner Feixe Laser
+            let rad = (currentAngle * Math.PI) / 180;
+            let grad = ctx.createLinearGradient(centerX, centerY, centerX - Math.cos(rad)*400, centerY - Math.sin(rad)*400);
+            grad.addColorStop(0, "transparent");
+            grad.addColorStop(1, "#00f2ff");
+
+            ctx.beginPath();
+            ctx.moveTo(centerX, centerY);
+            ctx.lineTo(centerX - Math.cos(rad)*450, centerY - Math.sin(rad)*450);
+            ctx.strokeStyle = grad;
+            ctx.lineWidth = 2;
+            ctx.shadowBlur = 10; ctx.shadowColor = "#00f2ff";
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+
+            // Objetos (Pontos de Energia)
+            for(let i=0; i<objects.length; i++) {
+                let o = objects[i];
+                let rObj = (o.a * Math.PI) / 180;
+                let scale = 450 / 50; // 450px altura / 50cm max
+                let px = centerX - Math.cos(rObj) * (o.d * scale);
+                let py = centerY - Math.sin(rObj) * (o.d * scale);
+
+                ctx.beginPath();
+                ctx.fillStyle = `rgba(255, 0, 85, ${o.op})`;
+                ctx.arc(px, py, 6, 0, Math.PI*2);
+                ctx.fill();
+                
+                // Anel de impacto
+                ctx.beginPath();
+                ctx.strokeStyle = `rgba(255, 0, 85, ${o.op - 0.2})`;
+                ctx.arc(px, py, 15 - (o.op*10), 0, Math.PI*2);
+                ctx.stroke();
+
+                o.op -= 0.02;
+            }
+            objects = objects.filter(o => o.op > 0);
+
+            requestAnimationFrame(draw);
+        }
+        
+        // Utilitário de Log
+        function log(txt) {
+            const t = document.getElementById("logTerminal");
+            const d = document.createElement("div");
+            d.className = "term-line";
+            d.innerText = txt;
+            t.appendChild(d);
+            t.scrollTop = t.scrollHeight;
+        }
+
+        draw();
+    </script>
+</body>
+</html>
